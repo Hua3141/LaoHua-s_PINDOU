@@ -6,6 +6,7 @@ from PIL import Image, ImageTk
 import os
 from .gui_helper import GUIHelper
 from .gui_generator import GUIGenerator
+from ..core.image_processor import ImageProcessor
 
 
 class PerlerBeadGUI:
@@ -39,8 +40,8 @@ class PerlerBeadGUI:
         self.root.rowconfigure(0, weight=1)
         main_frame.columnconfigure(1, weight=1)
         
-        self._create_settings_panel(main_frame)
         self._create_file_panel(main_frame)
+        self._create_settings_panel(main_frame)
         self._create_button_panel(main_frame)
         self._create_preview_panel(main_frame)
         self._create_status_bar(main_frame)
@@ -49,8 +50,9 @@ class PerlerBeadGUI:
     def _create_settings_panel(self, parent):
         """创建参数设置面板"""
         frame = ttk.LabelFrame(parent, text="参数设置", padding="10")
-        frame.grid(row=0, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=5)
+        frame.grid(row=1, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=5)
         
+        # 第一行：尺寸相关
         ttk.Label(frame, text="模板宽度:").grid(row=0, column=0, sticky=tk.W, padx=5)
         self.width_var = tk.IntVar(value=50)
         self.width_spinbox = ttk.Spinbox(frame, from_=10, to=200, textvariable=self.width_var, width=10)
@@ -67,18 +69,70 @@ class PerlerBeadGUI:
         ttk.Checkbutton(frame, text="保持宽高比", variable=self.aspect_var, command=self._on_aspect_toggle).grid(row=0, column=4, sticky=tk.W, padx=5)
         self.aspect_var.trace_add('write', self._on_aspect_trace)
         
-        self.auto_crop_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(frame, text="自动裁剪白边", variable=self.auto_crop_var).grid(row=0, column=5, sticky=tk.W, padx=5)
-        
-        ttk.Label(frame, text="输出分辨率:").grid(row=0, column=6, sticky=tk.W, padx=5)
+        ttk.Label(frame, text="输出分辨率:").grid(row=0, column=5, sticky=tk.W, padx=5)
         self.bead_size_var = tk.IntVar(value=25)
-        ttk.Spinbox(frame, from_=15, to=50, textvariable=self.bead_size_var, width=10).grid(row=0, column=7, sticky=tk.W, padx=5)
-        ttk.Label(frame, text="(像素/格)", foreground="gray").grid(row=0, column=8, sticky=tk.W, padx=2)
+        ttk.Spinbox(frame, from_=15, to=50, textvariable=self.bead_size_var, width=10).grid(row=0, column=6, sticky=tk.W, padx=5)
+        ttk.Label(frame, text="(像素/格)", foreground="gray").grid(row=0, column=7, sticky=tk.W, padx=2)
+        
+        # 第二行：下采样相关
+        ttk.Label(frame, text="下采样方法:").grid(row=1, column=0, sticky=tk.W, padx=5, pady=5)
+        self.downsample_var = tk.StringVar(value='lanczos')
+        self.downsample_combo = ttk.Combobox(
+            frame, 
+            textvariable=self.downsample_var,
+            values=['lanczos', 'mean', 'median', 'mode', 'direct'],
+            state='readonly',
+            width=12
+        )
+        self.downsample_combo.grid(row=1, column=1, sticky=tk.W, padx=5, pady=5)
+        self.downsample_combo.set('lanczos')
+        
+        ttk.Label(frame, text="颜色空间:").grid(row=1, column=2, sticky=tk.W, padx=5, pady=5)
+        self.colorspace_var = tk.StringVar(value='rgb')
+        self.colorspace_combo = ttk.Combobox(
+            frame,
+            textvariable=self.colorspace_var,
+            values=['rgb', 'lab'],
+            state='readonly',
+            width=10
+        )
+        self.colorspace_combo.grid(row=1, column=3, sticky=tk.W, padx=5, pady=5)
+        self.colorspace_combo.set('rgb')
+        self.colorspace_var.trace_add('write', self._on_colorspace_change)
+        
+        ttk.Label(frame, text="块聚合倍数:").grid(row=1, column=4, sticky=tk.W, padx=5, pady=5)
+        self.block_scale_var = tk.StringVar(value='1')
+        self.block_scale_combo = ttk.Combobox(
+            frame,
+            textvariable=self.block_scale_var,
+            values=['1', '2', '4', '8'],
+            state='readonly',
+            width=8
+        )
+        self.block_scale_combo.grid(row=1, column=5, sticky=tk.W, padx=5, pady=5)
+        self.block_scale_combo.set('1')
+        
+        # 第三行：开关选项
+        self.auto_crop_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(frame, text="自动裁剪白边", variable=self.auto_crop_var).grid(row=2, column=0, sticky=tk.W, padx=5, pady=5)
+        
+        self.edge_enhance_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(frame, text="边缘加强", variable=self.edge_enhance_var).grid(row=2, column=1, sticky=tk.W, padx=5, pady=5)
+        self.edge_enhance_var.trace_add('write', self._on_edge_enhance_change)
+        
+        self.dither_var = tk.BooleanVar(value=False)
+        self.dither_check = ttk.Checkbutton(
+            frame, 
+            text="Lab抖动", 
+            variable=self.dither_var,
+            state='disabled'
+        )
+        self.dither_check.grid(row=2, column=2, sticky=tk.W, padx=5, pady=5)
         
     def _create_file_panel(self, parent):
         """创建文件选择面板"""
         frame = ttk.LabelFrame(parent, text="文件选择", padding="10")
-        frame.grid(row=1, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=5)
+        frame.grid(row=0, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=5)
         
         ttk.Label(frame, text="输入图像:").grid(row=0, column=0, sticky=tk.W, padx=5)
         self.file_path_var = tk.StringVar(value="未选择文件")
@@ -154,9 +208,45 @@ class PerlerBeadGUI:
             if self.aspect_var.get() and self.original_aspect_ratio is not None:
                 self._update_height_from_width()
             
-            self.helper.show_image(image_path, self.original_canvas)
+            self._update_input_preview()
         except Exception as e:
             self.log(f"加载图像失败: {str(e)}")
+    
+    def _update_input_preview(self):
+        """更新左侧输入图像预览（应用边缘加强效果）"""
+        if not self.current_image_path:
+            return
+        
+        try:
+            # 确定基础图像：优先使用调色后的图像
+            if self.adjusted_image is not None:
+                preview_image = self.adjusted_image.copy()
+            else:
+                preview_image = Image.open(self.current_image_path).convert('RGB')
+            
+            # 根据边缘加强选项应用锐化
+            if self.edge_enhance_var.get():
+                preview_image = ImageProcessor.apply_edge_enhance(preview_image)
+            
+            # 显示预览
+            self.helper._show_pil_image(preview_image, self.original_canvas)
+        except Exception as e:
+            self.log(f"更新预览失败: {str(e)}")
+    
+    def _on_edge_enhance_change(self, *args):
+        """边缘加强选项变化时的回调"""
+        if self.current_image_path:
+            self._update_input_preview()
+            status = "已开启" if self.edge_enhance_var.get() else "已关闭"
+            self.log(f"边缘加强{status}")
+    
+    def _on_colorspace_change(self, *args):
+        """颜色空间变化时的回调：控制Lab抖动选项的可用性"""
+        if self.colorspace_var.get() == 'lab':
+            self.dither_check.configure(state='normal')
+        else:
+            self.dither_var.set(False)
+            self.dither_check.configure(state='disabled')
     
     def _update_height_from_width(self):
         """根据宽度更新高度（保持宽高比）"""

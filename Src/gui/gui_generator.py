@@ -41,7 +41,12 @@ class GUIGenerator:
                     output_dir=self.gui.output_dir,
                     maintain_aspect=self.gui.aspect_var.get(),
                     bead_size=self.gui.bead_size_var.get(),
-                    auto_crop=self.gui.auto_crop_var.get()
+                    auto_crop=self.gui.auto_crop_var.get(),
+                    edge_enhance=self.gui.edge_enhance_var.get(),
+                    downsample_method=self.gui.downsample_var.get(),
+                    colorspace=self.gui.colorspace_var.get(),
+                    block_scale=int(self.gui.block_scale_var.get()),
+                    dither=self.gui.dither_var.get()
                 )
             else:
                 result = self.gui.generator.generate(
@@ -49,7 +54,12 @@ class GUIGenerator:
                     output_dir=self.gui.output_dir,
                     maintain_aspect=self.gui.aspect_var.get(),
                     bead_size=self.gui.bead_size_var.get(),
-                    auto_crop=self.gui.auto_crop_var.get()
+                    auto_crop=self.gui.auto_crop_var.get(),
+                    edge_enhance=self.gui.edge_enhance_var.get(),
+                    downsample_method=self.gui.downsample_var.get(),
+                    colorspace=self.gui.colorspace_var.get(),
+                    block_scale=int(self.gui.block_scale_var.get()),
+                    dither=self.gui.dither_var.get()
                 )
             
             self.gui.log(f"✓ 模板生成完成！")

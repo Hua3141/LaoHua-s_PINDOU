@@ -67,10 +67,15 @@ class TemplateGenerator:
                 output_dir: str = "Result",
                 maintain_aspect: bool = True,
                 bead_size: int = 20,
-                auto_crop: bool = True) -> Dict:
+                auto_crop: bool = True,
+                edge_enhance: bool = False,
+                downsample_method: str = 'lanczos',
+                colorspace: str = 'rgb',
+                block_scale: int = 1,
+                dither: bool = False) -> Dict:
         """
         生成完整的拼豆模板
-        
+            
         Args:
             image_path: 输入图像路径（与image参数二选一）
             image: PIL图像对象（与image_path参数二选一，优先使用）
@@ -78,7 +83,12 @@ class TemplateGenerator:
             maintain_aspect: 是否保持宽高比
             bead_size: 可视化时每个拼豆的像素大小
             auto_crop: 是否自动裁剪白边
-        
+            edge_enhance: 是否对输入图像进行边缘加强
+            downsample_method: 下采样方法，可选 'lanczos', 'mean', 'median', 'mode', 'direct'
+            colorspace: 颜色映射距离空间，可选 'rgb' 或 'lab'
+            block_scale: 块聚合倍数，1表示不启用
+            dither: 是否启用Lab空间Floyd-Steinberg抖动（仅在colorspace='lab'时生效）
+            
         Returns:
             包含生成结果信息的字典
         """
@@ -88,10 +98,17 @@ class TemplateGenerator:
         if image is not None:
             image_name = "adjusted"
             resized_img = image
+            # 对调色后的图像也应用边缘加强
+            if edge_enhance:
+                resized_img = ImageProcessor.apply_edge_enhance(resized_img)
         else:
             image_name = os.path.splitext(os.path.basename(image_path))[0]
             # 调整图像大小（根据参数决定是否自动裁剪白边）
-            resized_img = self.image_processor.resize_image(image_path, maintain_aspect, auto_crop=auto_crop)
+            resized_img = self.image_processor.resize_image(
+                image_path, maintain_aspect, auto_crop=auto_crop, 
+                edge_enhance=edge_enhance, downsample_method=downsample_method,
+                colorspace=colorspace, block_scale=block_scale
+            )
         
         sub_dir = f"{image_name}_{timestamp}"
         full_output_dir = os.path.join(output_dir, sub_dir)
@@ -102,7 +119,7 @@ class TemplateGenerator:
         actual_height = resized_img.height
         
         # 映射到拼豆颜色
-        mard_array, color_count = self.image_processor.map_to_mard_colors(resized_img)
+        mard_array, color_count = self.image_processor.map_to_mard_colors(resized_img, colorspace=colorspace, dither=dither)
         
         # 保存映射后的图像
         mapped_img = Image.fromarray(mard_array)

@@ -108,8 +108,8 @@ class GUIHelper:
                 self.gui.adjust_status_var.set("已调色")
                 self.gui.log("✓ 图像调色已应用")
                 
-                # 在原始图像预览位置显示调色后的图像
-                self._show_pil_image(adjusted, self.gui.original_canvas)
+                # 更新输入预览（会同步应用边缘加强状态）
+                self.gui._update_input_preview()
             else:
                 self.gui.log("  取消调色")
                 
