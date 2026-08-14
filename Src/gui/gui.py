@@ -23,6 +23,7 @@ class PerlerBeadGUI:
         self.color_csv = "Colour/MARD_Color.csv"
         self.generator = None
         self.current_image_path = None
+        self.base_image = None
         self.adjusted_image = None
         self.original_aspect_ratio = None
         self._updating_ratio = False
@@ -147,6 +148,8 @@ class PerlerBeadGUI:
         frame = ttk.Frame(parent)
         frame.grid(row=2, column=0, columnspan=2, pady=10)
         
+        ttk.Button(frame, text="裁剪旋转", command=self.helper.open_crop_rotate_dialog).pack(side=tk.LEFT, padx=5)
+        ttk.Button(frame, text="背景去除", command=self.helper.open_bg_removal_dialog).pack(side=tk.LEFT, padx=5)
         ttk.Button(frame, text="调色", command=self.helper.open_color_dialog).pack(side=tk.LEFT, padx=5)
         ttk.Button(frame, text="生成模板", command=self.generate_template).pack(side=tk.LEFT, padx=5)
         ttk.Button(frame, text="打开输出目录", command=self.helper.open_output_dir).pack(side=tk.LEFT, padx=5)
@@ -200,6 +203,7 @@ class PerlerBeadGUI:
             img = Image.open(image_path)
             self.original_aspect_ratio = img.width / img.height
             self.current_image_path = image_path
+            self.base_image = img.convert('RGB')
             self.adjusted_image = None
             self.adjust_status_var.set("未调色")
             self.file_path_var.set(os.path.basename(image_path))
@@ -213,16 +217,20 @@ class PerlerBeadGUI:
             self.log(f"加载图像失败: {str(e)}")
     
     def _update_input_preview(self):
-        """更新左侧输入图像预览（应用边缘加强效果）"""
+        """更新左侧输入图像预览"""
         if not self.current_image_path:
             return
         
         try:
-            # 确定基础图像：优先使用调色后的图像
-            if self.adjusted_image is not None:
-                preview_image = self.adjusted_image.copy()
+            # 确定基础图像：优先使用裁剪旋转后的图像
+            if self.base_image is not None:
+                preview_image = self.base_image.copy()
             else:
                 preview_image = Image.open(self.current_image_path).convert('RGB')
+            
+            # 如果已调色，则应用调色
+            if self.adjusted_image is not None:
+                preview_image = self.adjusted_image.copy()
             
             # 根据边缘加强选项应用锐化
             if self.edge_enhance_var.get():
@@ -232,6 +240,46 @@ class PerlerBeadGUI:
             self.helper._show_pil_image(preview_image, self.original_canvas)
         except Exception as e:
             self.log(f"更新预览失败: {str(e)}")
+    
+    def apply_crop_rotate(self, image):
+        """
+        应用裁剪旋转结果
+        
+        Args:
+            image: 裁剪旋转后的图像
+        """
+        if image is not None:
+            self.base_image = image
+            self.adjusted_image = None
+            self.adjust_status_var.set("未调色")
+            self.original_aspect_ratio = image.width / image.height
+            
+            # 根据当前宽度和宽高比自动调整高度
+            if self.aspect_var.get() and self.original_aspect_ratio is not None:
+                self._update_height_from_width()
+            
+            self._update_input_preview()
+            self.log("✓ 裁剪旋转已应用")
+    
+    def apply_bg_removal(self, image):
+        """
+        应用背景去除结果
+        
+        Args:
+            image: 背景去除后的图像
+        """
+        if image is not None:
+            self.base_image = image
+            self.adjusted_image = None
+            self.adjust_status_var.set("未调色")
+            self.original_aspect_ratio = image.width / image.height
+            
+            # 根据当前宽度和宽高比自动调整高度
+            if self.aspect_var.get() and self.original_aspect_ratio is not None:
+                self._update_height_from_width()
+            
+            self._update_input_preview()
+            self.log("✓ 背景去除已应用")
     
     def _on_edge_enhance_change(self, *args):
         """边缘加强选项变化时的回调"""

@@ -32,10 +32,17 @@ class GUIGenerator:
             self.gui.generator = TemplateGenerator(width, height, self.gui.color_csv)
             self.gui.log(f"已加载 {self.gui.generator.color_loader.get_color_count()} 种MARD颜色")
             
-            # 如果使用调色后的图像，则调整大小后传入
+            # 确定生成用的图像：调色后 > 裁剪旋转后 > 原始图像
+            source_image = None
             if self.gui.adjusted_image is not None:
                 self.gui.log("使用调色后的图像生成模板...")
-                resized = self._resize_adjusted_image()
+                source_image = self.gui.adjusted_image.copy()
+            elif self.gui.base_image is not None:
+                self.gui.log("使用裁剪旋转后的图像生成模板...")
+                source_image = self.gui.base_image.copy()
+            
+            if source_image is not None:
+                resized = self._resize_source_image(source_image)
                 result = self.gui.generator.generate(
                     image=resized,
                     output_dir=self.gui.output_dir,
@@ -79,21 +86,21 @@ class GUIGenerator:
             self.gui.log(f"✗ 错误: {str(e)}")
             messagebox.showerror("错误", f"生成模板失败:\n{str(e)}")
     
-    def _resize_adjusted_image(self) -> Image.Image:
-        """调整调色后图像的大小"""
+    def _resize_source_image(self, image: Image.Image) -> Image.Image:
+        """调整源图像的大小"""
         target_width = self.gui.width_var.get()
         target_height = self.gui.height_var.get()
         
-        # 复制图像，避免修改原始调色图像
-        adjusted_copy = self.gui.adjusted_image.copy()
+        # 复制图像，避免修改原始图像
+        image_copy = image.copy()
         
         if self.gui.aspect_var.get():
-            adjusted_copy.thumbnail((target_width, target_height), Image.Resampling.LANCZOS)
+            image_copy.thumbnail((target_width, target_height), Image.Resampling.LANCZOS)
             resized = Image.new('RGB', (target_width, target_height), (255, 255, 255))
-            x = (target_width - adjusted_copy.width) // 2
-            y = (target_height - adjusted_copy.height) // 2
-            resized.paste(adjusted_copy, (x, y))
+            x = (target_width - image_copy.width) // 2
+            y = (target_height - image_copy.height) // 2
+            resized.paste(image_copy, (x, y))
         else:
-            resized = adjusted_copy.resize((target_width, target_height), Image.Resampling.LANCZOS)
+            resized = image_copy.resize((target_width, target_height), Image.Resampling.LANCZOS)
         
         return resized

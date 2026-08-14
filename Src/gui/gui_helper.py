@@ -5,6 +5,8 @@ from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk
 import os
 from .color_dialog import ColorAdjustmentDialog
+from .crop_rotate_dialog import CropRotateDialog
+from .bg_removal_dialog import BackgroundRemovalDialog
 
 
 class GUIHelper:
@@ -94,10 +96,9 @@ class GUIHelper:
             return
         
         try:
-            # 加载原始图像
-            original_img = Image.open(self.gui.current_image_path)
-            if original_img.mode != 'RGB':
-                original_img = original_img.convert('RGB')
+            # 加载基础图像（裁剪旋转后的图像优先）
+            original_img = self.gui.base_image.copy() if self.gui.base_image is not None \
+                          else Image.open(self.gui.current_image_path).convert('RGB')
             
             # 打开调色对话框
             dialog = ColorAdjustmentDialog(self.gui.root, original_img)
@@ -116,6 +117,54 @@ class GUIHelper:
         except Exception as e:
             self.gui.log(f"✗ 打开调色对话框失败: {str(e)}")
             messagebox.showerror("错误", f"调色失败:\n{str(e)}")
+    
+    def open_crop_rotate_dialog(self):
+        """打开裁剪旋转对话框"""
+        if not self.gui.current_image_path:
+            messagebox.showwarning("警告", "请先选择图像文件！")
+            return
+        
+        try:
+            # 加载基础图像
+            original_img = self.gui.base_image.copy() if self.gui.base_image is not None \
+                          else Image.open(self.gui.current_image_path).convert('RGB')
+            
+            # 打开裁剪旋转对话框
+            dialog = CropRotateDialog(self.gui.root, original_img)
+            result = dialog.show()
+            
+            if result is not None:
+                self.gui.apply_crop_rotate(result)
+            else:
+                self.gui.log("  取消裁剪旋转")
+                
+        except Exception as e:
+            self.gui.log(f"✗ 打开裁剪旋转对话框失败: {str(e)}")
+            messagebox.showerror("错误", f"裁剪旋转失败:\n{str(e)}")
+    
+    def open_bg_removal_dialog(self):
+        """打开背景去除对话框"""
+        if not self.gui.current_image_path:
+            messagebox.showwarning("警告", "请先选择图像文件！")
+            return
+        
+        try:
+            # 加载基础图像
+            original_img = self.gui.base_image.copy() if self.gui.base_image is not None \
+                          else Image.open(self.gui.current_image_path).convert('RGB')
+            
+            # 打开背景去除对话框
+            dialog = BackgroundRemovalDialog(self.gui.root, original_img)
+            result = dialog.show()
+            
+            if result is not None:
+                self.gui.apply_bg_removal(result)
+            else:
+                self.gui.log("  取消背景去除")
+                
+        except Exception as e:
+            self.gui.log(f"✗ 打开背景去除对话框失败: {str(e)}")
+            messagebox.showerror("错误", f"背景去除失败:\n{str(e)}")
     
     def _show_pil_image(self, image, canvas):
         """

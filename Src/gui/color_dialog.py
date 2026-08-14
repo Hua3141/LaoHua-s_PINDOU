@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 from PIL import Image, ImageTk
 from ..processing.color_adjuster import ColorAdjuster
+from .icon_utils import set_window_icon
 
 
 class ColorAdjustmentDialog:
@@ -31,6 +32,9 @@ class ColorAdjustmentDialog:
         self.dialog.geometry("950x850")
         self.dialog.transient(parent)
         self.dialog.grab_set()
+        
+        # 设置窗口图标
+        set_window_icon(self.dialog)
         
         self.setup_ui()
         self.update_preview()
