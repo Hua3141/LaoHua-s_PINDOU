@@ -28,7 +28,7 @@ class ColorAdjustmentDialog:
         
         self.dialog = tk.Toplevel(parent)
         self.dialog.title("图像调色")
-        self.dialog.geometry("900x850")
+        self.dialog.geometry("950x850")
         self.dialog.transient(parent)
         self.dialog.grab_set()
         
@@ -77,31 +77,44 @@ class ColorAdjustmentDialog:
         control_frame = ttk.LabelFrame(main_frame, text="调整参数", padding="10")
         control_frame.pack(fill=tk.X, pady=5)
         
-        # 参数配置
+        # 参数配置（两列布局）
         self.sliders = {}
         slider_configs = [
             ('brightness', '亮度', 0.0, 3.0, 1.0, 0.1),
             ('contrast', '对比度', 0.0, 3.0, 1.0, 0.1),
+            ('highlights', '高光', -1.0, 1.0, 0.0, 0.05),
+            ('shadows', '阴影', -1.0, 1.0, 0.0, 0.05),
             ('saturation', '饱和度', 0.0, 3.0, 1.0, 0.1),
-            ('hue', '色相', -0.5, 0.5, 0.0, 0.05),
+            ('vibrance', '自然饱和度', -1.0, 1.0, 0.0, 0.05),
             ('sharpness', '锐度', 0.0, 3.0, 1.0, 0.1),
+            ('vignette', '暗角', 0.0, 1.0, 0.0, 0.05),
+            ('temperature', '色温', -1.0, 1.0, 0.0, 0.05),
+            ('hue', '全局色相', -0.5, 0.5, 0.0, 0.05),
+            ('hue_red', '红色相', -0.5, 0.5, 0.0, 0.05),
+            ('hue_green', '绿色相', -0.5, 0.5, 0.0, 0.05),
+            ('hue_blue', '蓝色相', -0.5, 0.5, 0.0, 0.05),
         ]
         
         for i, (key, label, min_val, max_val, default, step) in enumerate(slider_configs):
-            ttk.Label(control_frame, text=f"{label}:", width=8).grid(row=i, column=0, sticky=tk.W, padx=5, pady=5)
+            # 两列布局：每列包含 标签 | 滑块 | 输入框
+            row = i // 2
+            col_base = (i % 2) * 4
+            
+            ttk.Label(control_frame, text=f"{label}:", width=8).grid(
+                row=row, column=col_base, sticky=tk.W, padx=5, pady=3)
             
             value_var = tk.DoubleVar(value=default)
             entry_var = tk.StringVar(value=f"{default:.2f}")
             
             # 滑块
             slider = ttk.Scale(control_frame, from_=min_val, to=max_val, orient=tk.HORIZONTAL,
-                             variable=value_var, length=300,
+                             variable=value_var, length=250,
                              command=lambda v, k=key: self._on_slider_change(v, k))
-            slider.grid(row=i, column=1, sticky=tk.EW, padx=5, pady=5)
+            slider.grid(row=row, column=col_base + 1, sticky=tk.EW, padx=5, pady=3)
             
             # 数字输入框
-            entry = ttk.Entry(control_frame, textvariable=entry_var, width=8, justify=tk.CENTER)
-            entry.grid(row=i, column=2, sticky=tk.W, padx=5, pady=5)
+            entry = ttk.Entry(control_frame, textvariable=entry_var, width=7, justify=tk.CENTER)
+            entry.grid(row=row, column=col_base + 2, sticky=tk.W, padx=5, pady=3)
             entry.bind('<Return>', lambda e, k=key: self._on_entry_confirm(k))
             entry.bind('<FocusOut>', lambda e, k=key: self._on_entry_confirm(k))
             
@@ -113,8 +126,9 @@ class ColorAdjustmentDialog:
                 'step': step
             }
         
-        # 让滑块列可以扩展
+        # 让两列滑块可以扩展
         control_frame.columnconfigure(1, weight=1)
+        control_frame.columnconfigure(5, weight=1)
         
         # 按钮区域
         button_frame = ttk.Frame(main_frame)
@@ -200,11 +214,12 @@ class ColorAdjustmentDialog:
     def reset(self):
         """重置所有参数"""
         self.color_adjuster.reset()
+        default_one_params = {'brightness', 'contrast', 'saturation', 'sharpness'}
         for key, info in self.sliders.items():
-            if key == 'hue':
-                info['var'].set(0.0)
-            else:
+            if key in default_one_params:
                 info['var'].set(1.0)
+            else:
+                info['var'].set(0.0)
             self._update_entry_text(key)
         self.update_preview()
     

@@ -63,7 +63,7 @@ def create_visual_template(mard_array: np.ndarray,
     
     # 添加网格线（每5格加粗）
     if show_grid:
-        _draw_grid(draw, width, height, bead_size, coord_margin, vis_width, vis_height)
+        _draw_grid(draw, mard_array, bead_size, coord_margin)
     
     # 添加坐标标注
     if show_coordinates:
@@ -76,27 +76,95 @@ def create_visual_template(mard_array: np.ndarray,
     return vis_image
 
 
-def _draw_grid(draw, width, height, bead_size, coord_margin, vis_width, vis_height):
-    """绘制网格线"""
-    # 绘制垂直线
-    for x in range(width + 1):
-        x_pos = x * bead_size + coord_margin
-        if x % 5 == 0:
-            draw.line([(x_pos, coord_margin), (x_pos, vis_height)], 
-                    fill=(100, 100, 100), width=3)
-        else:
-            draw.line([(x_pos, coord_margin), (x_pos, vis_height)], 
-                    fill=(200, 200, 200), width=1)
+def _draw_grid(draw, mard_array: np.ndarray, bead_size: int, coord_margin: int):
+    """
+    绘制网格线
     
-    # 绘制水平线
+    每5格的分界线会根据相邻拼豆颜色的亮度自动选择黑色或白色，
+    确保在浅色和深色区域都能清晰可见。
+    绘制顺序：先细线，后粗线，避免后绘制的细线覆盖粗线。
+    """
+    height, width = mard_array.shape[:2]
+    bead_area_bottom = coord_margin + height * bead_size
+    bead_area_right = coord_margin + width * bead_size
+    thin_color = (200, 200, 200)
+    
+    # 第一轮：绘制所有细垂直线
+    for x in range(width + 1):
+        if x % 5 != 0:
+            x_pos = x * bead_size + coord_margin
+            draw.line([(x_pos, coord_margin), (x_pos, bead_area_bottom)],
+                    fill=thin_color, width=1)
+    
+    # 第二轮：绘制所有细水平线
     for y in range(height + 1):
+        if y % 5 != 0:
+            y_pos = y * bead_size + coord_margin
+            draw.line([(coord_margin, y_pos), (bead_area_right, y_pos)],
+                    fill=thin_color, width=1)
+    
+    # 第三轮：绘制加粗垂直线（每5格一根），按相邻格子颜色自适应
+    for x in range(width + 1):
+        if x % 5 != 0:
+            continue
+        x_pos = x * bead_size + coord_margin
+        for y in range(height):
+            y_start = y * bead_size + coord_margin
+            y_end = (y + 1) * bead_size + coord_margin
+            
+            # 根据相邻格子的颜色决定分界线颜色
+            if x == 0:
+                ref_color = mard_array[y, 0]
+            elif x == width:
+                ref_color = mard_array[y, width - 1]
+            else:
+                left = mard_array[y, x - 1].astype(np.float32)
+                right = mard_array[y, x].astype(np.float32)
+                ref_color = ((left + right) / 2).astype(np.uint8)
+            
+            line_color = _get_contrast_color(ref_color)
+            draw.line([(x_pos, y_start), (x_pos, y_end)],
+                    fill=line_color, width=3)
+    
+    # 第四轮：绘制加粗水平线（每5格一根），按相邻格子颜色自适应
+    for y in range(height + 1):
+        if y % 5 != 0:
+            continue
         y_pos = y * bead_size + coord_margin
-        if y % 5 == 0:
-            draw.line([(coord_margin, y_pos), (vis_width, y_pos)], 
-                    fill=(100, 100, 100), width=3)
-        else:
-            draw.line([(coord_margin, y_pos), (vis_width, y_pos)], 
-                    fill=(200, 200, 200), width=1)
+        for x in range(width):
+            x_start = x * bead_size + coord_margin
+            x_end = (x + 1) * bead_size + coord_margin
+            
+            # 根据相邻格子的颜色决定分界线颜色
+            if y == 0:
+                ref_color = mard_array[0, x]
+            elif y == height:
+                ref_color = mard_array[height - 1, x]
+            else:
+                top = mard_array[y - 1, x].astype(np.float32)
+                bottom = mard_array[y, x].astype(np.float32)
+                ref_color = ((top + bottom) / 2).astype(np.uint8)
+            
+            line_color = _get_contrast_color(ref_color)
+            draw.line([(x_start, y_pos), (x_end, y_pos)],
+                    fill=line_color, width=3)
+
+
+def _get_contrast_color(color) -> tuple:
+    """
+    根据颜色亮度返回对比色（黑或白）
+    
+    Args:
+        color: RGB颜色数组或元组
+    
+    Returns:
+        亮度高返回黑色，亮度低返回白色
+    """
+    brightness = sum(color) / 3
+    if brightness > 128:
+        return (0, 0, 0)
+    else:
+        return (255, 255, 255)
 
 
 def _draw_coordinates(draw, width, height, bead_size, coord_margin, coord_font):

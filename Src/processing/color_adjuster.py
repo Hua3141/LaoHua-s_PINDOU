@@ -17,12 +17,24 @@ class ColorAdjuster:
         self.brightness = 1.0
         self.contrast = 1.0
         self.saturation = 1.0
+        self.vibrance = 0.0
         self.hue = 0.0
+        self.hue_red = 0.0
+        self.hue_green = 0.0
+        self.hue_blue = 0.0
+        self.temperature = 0.0
+        self.highlights = 0.0
+        self.shadows = 0.0
         self.sharpness = 1.0
+        self.vignette = 0.0
     
     def set_parameters(self, brightness: float = 1.0, contrast: float = 1.0,
-                      saturation: float = 1.0, hue: float = 0.0,
-                      sharpness: float = 1.0):
+                      saturation: float = 1.0, vibrance: float = 0.0,
+                      hue: float = 0.0, hue_red: float = 0.0,
+                      hue_green: float = 0.0, hue_blue: float = 0.0,
+                      temperature: float = 0.0, highlights: float = 0.0,
+                      shadows: float = 0.0, sharpness: float = 1.0,
+                      vignette: float = 0.0):
         """
         设置调整参数
         
@@ -30,14 +42,30 @@ class ColorAdjuster:
             brightness: 亮度因子（0.0-3.0，1.0为原图）
             contrast: 对比度因子（0.0-3.0，1.0为原图）
             saturation: 饱和度因子（0.0-3.0，1.0为原图）
-            hue: 色相偏移（-0.5到0.5，0.0为原图）
+            vibrance: 自然饱和度偏移（-1.0到1.0，0.0为原图）
+            hue: 全局色相偏移（-0.5到0.5，0.0为原图）
+            hue_red: 红色相偏移（-0.5到0.5，0.0为原图）
+            hue_green: 绿色相偏移（-0.5到0.5，0.0为原图）
+            hue_blue: 蓝色相偏移（-0.5到0.5，0.0为原图）
+            temperature: 色温偏移（-1.0到1.0，0.0为原图，正值偏暖）
+            highlights: 高光调整（-1.0到1.0，0.0为原图）
+            shadows: 阴影调整（-1.0到1.0，0.0为原图）
             sharpness: 锐度因子（0.0-3.0，1.0为原图）
+            vignette: 暗角强度（0.0到1.0，0.0为无暗角）
         """
         self.brightness = max(0.0, min(3.0, brightness))
         self.contrast = max(0.0, min(3.0, contrast))
         self.saturation = max(0.0, min(3.0, saturation))
+        self.vibrance = max(-1.0, min(1.0, vibrance))
         self.hue = max(-0.5, min(0.5, hue))
+        self.hue_red = max(-0.5, min(0.5, hue_red))
+        self.hue_green = max(-0.5, min(0.5, hue_green))
+        self.hue_blue = max(-0.5, min(0.5, hue_blue))
+        self.temperature = max(-1.0, min(1.0, temperature))
+        self.highlights = max(-1.0, min(1.0, highlights))
+        self.shadows = max(-1.0, min(1.0, shadows))
         self.sharpness = max(0.0, min(3.0, sharpness))
+        self.vignette = max(0.0, min(1.0, vignette))
     
     def adjust(self, image: Image.Image) -> Image.Image:
         """
@@ -69,8 +97,24 @@ class ColorAdjuster:
             enhancer = ImageEnhance.Color(result)
             result = enhancer.enhance(self.saturation)
         
+        # 自然饱和度
+        if self.vibrance != 0.0:
+            result = self._adjust_vibrance(result)
+        
+        # 色温
+        if self.temperature != 0.0:
+            result = self._adjust_temperature(result)
+        
+        # 高光
+        if self.highlights != 0.0:
+            result = self._adjust_highlights(result)
+        
+        # 阴影
+        if self.shadows != 0.0:
+            result = self._adjust_shadows(result)
+        
         # 色相
-        if self.hue != 0.0:
+        if self.hue != 0.0 or self.hue_red != 0.0 or self.hue_green != 0.0 or self.hue_blue != 0.0:
             result = self._adjust_hue(result)
         
         # 锐度
@@ -78,11 +122,15 @@ class ColorAdjuster:
             enhancer = ImageEnhance.Sharpness(result)
             result = enhancer.enhance(self.sharpness)
         
+        # 暗角
+        if self.vignette != 0.0:
+            result = self._apply_vignette(result)
+        
         return result
     
     def _adjust_hue(self, image: Image.Image) -> Image.Image:
         """
-        调整色相（使用numpy向量化加速）
+        调整色相（支持全局色相和按颜色范围的色相偏移）
         
         Args:
             image: 输入图像
@@ -97,8 +145,21 @@ class ColorAdjuster:
         # 计算HSV
         h, s, v = self._rgb_to_hsv(r, g, b)
         
-        # 调整色相
+        # 应用全局色相偏移
         h = (h + self.hue) % 1.0
+        
+        # 应用按颜色范围的色相偏移
+        if self.hue_red != 0.0 or self.hue_green != 0.0 or self.hue_blue != 0.0:
+            # 红色范围：h < 0.083 或 h > 0.917
+            red_mask = (h < 0.083) | (h > 0.917)
+            # 绿色范围：0.25 <= h < 0.417
+            green_mask = (h >= 0.25) & (h < 0.417)
+            # 蓝色范围：0.5 <= h < 0.667
+            blue_mask = (h >= 0.5) & (h < 0.667)
+            
+            h = np.where(red_mask, (h + self.hue_red) % 1.0, h)
+            h = np.where(green_mask, (h + self.hue_green) % 1.0, h)
+            h = np.where(blue_mask, (h + self.hue_blue) % 1.0, h)
         
         # 转换回RGB
         r_new, g_new, b_new = self._hsv_to_rgb(h, s, v)
@@ -108,6 +169,133 @@ class ColorAdjuster:
         result_array = np.clip(result_array * 255, 0, 255).astype(np.uint8)
         
         return Image.fromarray(result_array)
+    
+    def _adjust_vibrance(self, image: Image.Image) -> Image.Image:
+        """
+        调整自然饱和度
+        
+        对低饱和度区域增强更明显，高饱和度区域增强较少，
+        避免颜色过饱和。
+        
+        Args:
+            image: 输入图像
+        
+        Returns:
+            调整后的图像
+        """
+        img_array = np.array(image).astype(np.float32) / 255.0
+        r, g, b = img_array[:, :, 0], img_array[:, :, 1], img_array[:, :, 2]
+        h, s, v = self._rgb_to_hsv(r, g, b)
+        
+        if self.vibrance > 0:
+            # 正向：低饱和度区域增强更多
+            delta = self.vibrance * (1.0 - s)
+        else:
+            # 负向：高饱和度区域降低更多
+            delta = -self.vibrance * (s - 1.0)
+        
+        s = np.clip(s + delta, 0.0, 1.0)
+        
+        r_new, g_new, b_new = self._hsv_to_rgb(h, s, v)
+        result_array = np.stack([r_new, g_new, b_new], axis=2)
+        result_array = np.clip(result_array * 255, 0, 255).astype(np.uint8)
+        
+        return Image.fromarray(result_array)
+    
+    def _adjust_temperature(self, image: Image.Image) -> Image.Image:
+        """
+        调整色温
+        
+        正值偏暖（增加红色、减少蓝色），负值偏冷（增加蓝色、减少红色）。
+        
+        Args:
+            image: 输入图像
+        
+        Returns:
+            调整后的图像
+        """
+        img_array = np.array(image).astype(np.float32)
+        temp = self.temperature
+        
+        # 暖色：+红 -蓝；冷色：-红 +蓝
+        # 调整幅度与亮度相关，避免阴影区域过偏
+        luminance = np.mean(img_array, axis=2, keepdims=True) / 255.0
+        intensity = 30.0 * (0.5 + 0.5 * luminance)
+        
+        img_array[:, :, 0] += temp * intensity[:, :, 0]
+        img_array[:, :, 2] -= temp * intensity[:, :, 0]
+        
+        return Image.fromarray(np.clip(img_array, 0, 255).astype(np.uint8))
+    
+    def _adjust_highlights(self, image: Image.Image) -> Image.Image:
+        """
+        调整高光
+        
+        正值提亮高光区域，负值压暗高光区域。
+        
+        Args:
+            image: 输入图像
+        
+        Returns:
+            调整后的图像
+        """
+        img_array = np.array(image).astype(np.float32)
+        gray = np.mean(img_array, axis=2)
+        # 亮度越高的像素受影响越大（加法偏移，平方加权让效果更集中于亮部）
+        mask = (gray / 255.0) ** 2
+        offset = self.highlights * 60.0 * mask
+        
+        result_array = img_array + offset[:, :, np.newaxis]
+        return Image.fromarray(np.clip(result_array, 0, 255).astype(np.uint8))
+    
+    def _adjust_shadows(self, image: Image.Image) -> Image.Image:
+        """
+        调整阴影
+        
+        正值提亮阴影区域，负值压暗阴影区域。
+        使用加法偏移，确保纯黑像素也能被提亮。
+        
+        Args:
+            image: 输入图像
+        
+        Returns:
+            调整后的图像
+        """
+        img_array = np.array(image).astype(np.float32)
+        gray = np.mean(img_array, axis=2)
+        # 亮度越低的像素受影响越大（加法偏移，平方加权让效果更集中于暗部）
+        mask = (1.0 - (gray / 255.0)) ** 2
+        offset = self.shadows * 60.0 * mask
+        
+        result_array = img_array + offset[:, :, np.newaxis]
+        return Image.fromarray(np.clip(result_array, 0, 255).astype(np.uint8))
+    
+    def _apply_vignette(self, image: Image.Image) -> Image.Image:
+        """
+        应用暗角效果
+        
+        从中心到四角逐渐压暗图像。
+        
+        Args:
+            image: 输入图像
+        
+        Returns:
+            应用暗角后的图像
+        """
+        img_array = np.array(image).astype(np.float32)
+        h, w = img_array.shape[:2]
+        
+        # 计算每个像素到中心的归一化距离
+        y, x = np.ogrid[:h, :w]
+        center_y, center_x = h / 2.0, w / 2.0
+        max_dist = np.sqrt(center_y**2 + center_x**2)
+        dist = np.sqrt((x - center_x)**2 + (y - center_y)**2) / max_dist
+        
+        # 中心为1，四角为 1 - vignette
+        mask = 1.0 - self.vignette * dist
+        
+        result_array = img_array * mask[:, :, np.newaxis]
+        return Image.fromarray(np.clip(result_array, 0, 255).astype(np.uint8))
     
     def _rgb_to_hsv(self, r: np.ndarray, g: np.ndarray, b: np.ndarray) -> tuple:
         """
@@ -208,123 +396,14 @@ class ColorAdjuster:
             'brightness': self.brightness,
             'contrast': self.contrast,
             'saturation': self.saturation,
+            'vibrance': self.vibrance,
             'hue': self.hue,
-            'sharpness': self.sharpness
-        }
-"""颜色调整模块"""
-
-from PIL import Image, ImageEnhance
-import colorsys
-from typing import Dict
-
-
-class ColorAdjuster:
-    """图像颜色调整器"""
-    
-    def __init__(self):
-        """初始化颜色调整器"""
-        self.reset()
-    
-    def reset(self):
-        """重置所有调整参数"""
-        self.brightness = 1.0
-        self.contrast = 1.0
-        self.saturation = 1.0
-        self.hue = 0.0
-        self.sharpness = 1.0
-    
-    def set_parameters(self, brightness: float = 1.0, contrast: float = 1.0,
-                      saturation: float = 1.0, hue: float = 0.0,
-                      sharpness: float = 1.0):
-        """
-        设置调整参数
-        
-        Args:
-            brightness: 亮度因子（0.0-3.0，1.0为原图）
-            contrast: 对比度因子（0.0-3.0，1.0为原图）
-            saturation: 饱和度因子（0.0-3.0，1.0为原图）
-            hue: 色相偏移（-0.5到0.5，0.0为原图）
-            sharpness: 锐度因子（0.0-3.0，1.0为原图）
-        """
-        self.brightness = max(0.0, min(3.0, brightness))
-        self.contrast = max(0.0, min(3.0, contrast))
-        self.saturation = max(0.0, min(3.0, saturation))
-        self.hue = max(-0.5, min(0.5, hue))
-        self.sharpness = max(0.0, min(3.0, sharpness))
-    
-    def adjust(self, image: Image.Image) -> Image.Image:
-        """
-        应用所有颜色调整
-        
-        Args:
-            image: 输入图像
-        
-        Returns:
-            调整后的图像
-        """
-        if image.mode != 'RGB':
-            image = image.convert('RGB')
-        
-        result = image.copy()
-        
-        # 亮度
-        if self.brightness != 1.0:
-            enhancer = ImageEnhance.Brightness(result)
-            result = enhancer.enhance(self.brightness)
-        
-        # 对比度
-        if self.contrast != 1.0:
-            enhancer = ImageEnhance.Contrast(result)
-            result = enhancer.enhance(self.contrast)
-        
-        # 饱和度
-        if self.saturation != 1.0:
-            enhancer = ImageEnhance.Color(result)
-            result = enhancer.enhance(self.saturation)
-        
-        # 色相
-        if self.hue != 0.0:
-            result = self._adjust_hue(result)
-        
-        # 锐度
-        if self.sharpness != 1.0:
-            enhancer = ImageEnhance.Sharpness(result)
-            result = enhancer.enhance(self.sharpness)
-        
-        return result
-    
-    def _adjust_hue(self, image: Image.Image) -> Image.Image:
-        """
-        调整色相
-        
-        Args:
-            image: 输入图像
-        
-        Returns:
-            调整色相后的图像
-        """
-        img_array = image.copy().convert('RGB')
-        pixels = img_array.load()
-        
-        for y in range(img_array.height):
-            for x in range(img_array.width):
-                r, g, b = pixels[x, y]
-                # 转换到HSV
-                h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
-                # 调整色相
-                h = (h + self.hue) % 1.0
-                # 转换回RGB
-                r, g, b = colorsys.hsv_to_rgb(h, s, v)
-                pixels[x, y] = (int(r * 255), int(g * 255), int(b * 255))
-        
-        return img_array
-    
-    def get_parameters(self) -> Dict[str, float]:
-        """获取当前调整参数"""
-        return {
-            'brightness': self.brightness,
-            'contrast': self.contrast,
-            'saturation': self.saturation,
-            'hue': self.hue,
-            'sharpness': self.sharpness
+            'hue_red': self.hue_red,
+            'hue_green': self.hue_green,
+            'hue_blue': self.hue_blue,
+            'temperature': self.temperature,
+            'highlights': self.highlights,
+            'shadows': self.shadows,
+            'sharpness': self.sharpness,
+            'vignette': self.vignette
         }
