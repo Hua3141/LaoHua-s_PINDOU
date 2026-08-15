@@ -5,6 +5,52 @@ import numpy as np
 from typing import Dict, Tuple
 
 
+def lab_to_rgb(lab: np.ndarray) -> np.ndarray:
+    """
+    将Lab颜色转换回RGB颜色空间（D65标准）
+    
+    Args:
+        lab: Lab颜色数组，形状(..., 3)
+    
+    Returns:
+        RGB颜色数组，值域[0, 255]
+    """
+    lab = np.array(lab, dtype=np.float64)
+    l = lab[..., 0]
+    a_val = lab[..., 1]
+    b_val = lab[..., 2]
+    
+    # 参考白点 D65
+    xn, yn, zn = 0.95047, 1.00000, 1.08883
+    
+    # Lab 到 XYZ
+    fy = (l + 16.0) / 116.0
+    fx = a_val / 500.0 + fy
+    fz = fy - b_val / 200.0
+    
+    def f_inv(t):
+        delta = 6.0 / 29.0
+        return np.where(t > delta, t ** 3, 3 * delta ** 2 * (t - 4.0 / 29.0))
+    
+    x = xn * f_inv(fx)
+    y = yn * f_inv(fy)
+    z = zn * f_inv(fz)
+    
+    # XYZ 到 RGB (sRGB D65)
+    r = x *  3.2404542 + y * -1.5371385 + z * -0.4985314
+    g = x * -0.9692660 + y *  1.8760108 + z *  0.0415560
+    b = x *  0.0556434 + y * -0.2040259 + z *  1.0572252
+    
+    normalized = np.stack([r, g, b], axis=-1)
+    
+    # sRGB gamma 变换
+    mask = normalized > 0.0031308
+    normalized = np.where(mask, 1.055 * (normalized ** (1.0 / 2.4)) - 0.055, 12.92 * normalized)
+    
+    rgb = normalized * 255.0
+    return np.clip(rgb, 0, 255)
+
+
 def rgb_to_lab(rgb: np.ndarray) -> np.ndarray:
     """
     将RGB颜色转换到Lab颜色空间（D65标准）

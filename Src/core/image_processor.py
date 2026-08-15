@@ -2,8 +2,9 @@
 
 from PIL import Image, ImageFilter
 import numpy as np
+import cv2
 from typing import Tuple, Dict
-from .color_loader import ColorLoader
+from .color_loader import ColorLoader, rgb_to_lab, lab_to_rgb
 
 
 class ImageProcessor:
@@ -163,7 +164,9 @@ class ImageProcessor:
                     pixel = np.median(region, axis=(0, 1)).astype(np.uint8)
                 elif method == 'mode':
                     pixels = region.reshape(-1, 3)
-                    encoded = pixels[:, 0] * 65536 + pixels[:, 1] * 256 + pixels[:, 2]
+                    encoded = (pixels[:, 0].astype(np.uint32) * 65536 +
+                               pixels[:, 1].astype(np.uint32) * 256 +
+                               pixels[:, 2].astype(np.uint32))
                     unique, counts = np.unique(encoded, return_counts=True)
                     mode_encoded = unique[np.argmax(counts)]
                     r = (mode_encoded // 65536) % 256
@@ -222,7 +225,9 @@ class ImageProcessor:
                 mard_pixels = np.array(mard_pixels, dtype=np.uint8)
                 
                 # 对映射后的拼豆颜色取众数
-                encoded = mard_pixels[:, 0] * 65536 + mard_pixels[:, 1] * 256 + mard_pixels[:, 2]
+                encoded = (mard_pixels[:, 0].astype(np.uint32) * 65536 +
+                           mard_pixels[:, 1].astype(np.uint32) * 256 +
+                           mard_pixels[:, 2].astype(np.uint32))
                 unique, counts = np.unique(encoded, return_counts=True)
                 mode_encoded = unique[np.argmax(counts)]
                 r = (mode_encoded // 65536) % 256
@@ -247,7 +252,10 @@ class ImageProcessor:
         return image.filter(ImageFilter.UnsharpMask(radius=2, percent=150, threshold=3))
     
     def map_to_mard_colors(self, image: Image.Image, colorspace: str = 'rgb',
-                           dither: bool = False) -> Tuple[np.ndarray, Dict[str, Dict]]:
+                           dither: bool = False,
+                           quantize: bool = False,
+                           quantize_colors: int = 12,
+                           progress_callback=None) -> Tuple[np.ndarray, Dict[str, Dict]]:
         """
         将图像映射到MARD拼豆颜色
             
@@ -255,45 +263,184 @@ class ImageProcessor:
             image: PIL图像对象
             colorspace: 距离计算颜色空间，可选 'rgb' 或 'lab'
             dither: 是否启用Lab空间Floyd-Steinberg抖动（仅在colorspace='lab'时有效）
+            quantize: 是否先对整图进行K-means色彩量化（动画风格）
+            quantize_colors: 量化目标色数（6~32）
+            progress_callback: 进度回调函数(value, message)，value范围0~1
             
         Returns:
             (映射后的颜色数组, 颜色统计字典)
         """
-        if dither and colorspace == 'lab':
-            return self._map_with_lab_dither(image)
+        # 抖动与量化互斥：量化优先
+        if quantize:
+            return self._map_with_quantize(image, quantize_colors, colorspace, progress_callback)
         
-        # 转换为numpy数组
+        if dither and colorspace == 'lab':
+            return self._map_with_lab_dither(image, progress_callback=progress_callback)
+        
+        return self._map_vectorized(image, colorspace, progress_callback)
+    
+    def _map_vectorized(self, image: Image.Image, colorspace: str = 'rgb',
+                        progress_callback=None) -> Tuple[np.ndarray, Dict[str, Dict]]:
+        """
+        向量化颜色映射：整图一次性计算到调色板的距离
+        """
         img_array = np.array(image)
         height, width = img_array.shape[:2]
         
-        # 创建结果数组
-        mard_array = np.zeros_like(img_array)
-        color_count = {}
+        if progress_callback is not None:
+            progress_callback(0.1, "颜色映射中...")
         
-        # 逐像素映射
-        for y in range(height):
-            for x in range(width):
-                rgb = tuple(img_array[y, x])
-                mard_rgb, color_id, color_name = self.color_loader.find_closest_color(rgb, colorspace=colorspace)
-                mard_array[y, x] = mard_rgb
-                
-                # 统计颜色使用次数
-                if color_id not in color_count:
-                    color_count[color_id] = {
-                        'count': 0,
-                        'name': color_name,
-                        'rgb': mard_rgb
-                    }
-                color_count[color_id]['count'] += 1
+        pixels = img_array.reshape(-1, 3).astype(np.float32)
+        color_ids = list(self.color_loader.colors.keys())
+        color_names = [info['name'] for info in self.color_loader.colors.values()]
+        rgb_palette = self.color_loader.color_palette.astype(np.float32)
+        
+        if colorspace == 'lab':
+            px = rgb_to_lab(pixels)
+            palette = self.color_loader.lab_palette.astype(np.float32)
+        else:
+            px = pixels
+            palette = rgb_palette
+        
+        # 计算 (N, 221) 平方距离矩阵并取最近颜色索引（无需开方，argmin结果相同）
+        distances = np.sum((px[:, None, :] - palette[None, :, :]) ** 2, axis=2)
+        closest_idx = np.argmin(distances, axis=1)
+        
+        # 映射到拼豆RGB颜色
+        mapped_rgb = self.color_loader.color_palette[closest_idx]
+        mard_array = mapped_rgb.reshape(height, width, 3).astype(np.uint8)
+        
+        # 统计颜色使用次数
+        color_count = {}
+        unique_idx, counts = np.unique(closest_idx, return_counts=True)
+        for idx, count in zip(unique_idx, counts):
+            color_count[color_ids[idx]] = {
+                'count': int(count),
+                'name': color_names[idx],
+                'rgb': tuple(self.color_loader.color_palette[idx])
+            }
+        
+        if progress_callback is not None:
+            progress_callback(0.7, "颜色映射完成")
         
         return mard_array, color_count
     
-    def _map_with_lab_dither(self, image: Image.Image) -> Tuple[np.ndarray, Dict[str, Dict]]:
+    def _map_with_quantize(self, image: Image.Image, num_colors: int,
+                           colorspace: str = 'rgb',
+                           progress_callback=None) -> Tuple[np.ndarray, Dict[str, Dict]]:
+        """
+        动画风格：整图K-means量化后再整类映射到MARD颜色
+        
+        流程：
+        1. 在Lab空间对图像做K-means聚类，得到num_colors个颜色中心
+        2. 将每个聚类中心按colorspace空间映射到最近MARD颜色
+        3. 整类替换，确保同色块不会碎裂
+        """
+        if progress_callback is not None:
+            progress_callback(0.1, "色彩量化中...")
+        
+        # 整图量化（默认Lab空间，感知更均匀）
+        quantized_image = self.quantize_image(image, num_colors, colorspace='lab')
+        
+        if progress_callback is not None:
+            progress_callback(0.4, "量化映射到MARD...")
+        
+        quantized_array = np.array(quantized_image)
+        height, width = quantized_array.shape[:2]
+        pixels = quantized_array.reshape(-1, 3).astype(np.float32)
+        
+        # 获取量化后的唯一颜色
+        unique_colors, inverse = np.unique(pixels, axis=0, return_inverse=True)
+        
+        # 对每个唯一颜色按指定空间找最近MARD颜色
+        palette = self.color_loader.lab_palette.astype(np.float32) if colorspace == 'lab' \
+                  else self.color_loader.color_palette.astype(np.float32)
+        if colorspace == 'lab':
+            px = rgb_to_lab(unique_colors)
+        else:
+            px = unique_colors
+        
+        distances = np.sum((px[:, None, :] - palette[None, :, :]) ** 2, axis=2)
+        closest_idx = np.argmin(distances, axis=1)
+        
+        # 整类替换
+        mapped_idx = closest_idx[inverse]
+        mapped_rgb = self.color_loader.color_palette[mapped_idx]
+        mard_array = mapped_rgb.reshape(height, width, 3).astype(np.uint8)
+        
+        # 统计颜色使用次数
+        color_count = {}
+        color_ids = list(self.color_loader.colors.keys())
+        color_names = [info['name'] for info in self.color_loader.colors.values()]
+        unique_final, counts = np.unique(mapped_idx, return_counts=True)
+        for idx, count in zip(unique_final, counts):
+            color_count[color_ids[idx]] = {
+                'count': int(count),
+                'name': color_names[idx],
+                'rgb': tuple(self.color_loader.color_palette[idx])
+            }
+        
+        if progress_callback is not None:
+            progress_callback(0.7, "颜色映射完成")
+        
+        return mard_array, color_count
+    
+    @staticmethod
+    def quantize_image(image: Image.Image, num_colors: int = 12,
+                       colorspace: str = 'lab') -> Image.Image:
+        """
+        对整幅图像进行K-means聚类，压缩为指定数量的颜色
+        
+        Args:
+            image: PIL图像对象
+            num_colors: 目标颜色数（>=1）
+            colorspace: 聚类颜色空间，可选 'rgb' 或 'lab'，默认Lab感知更均匀
+        
+        Returns:
+            量化后的PIL图像
+        """
+        img_array = np.array(image)
+        height, width = img_array.shape[:2]
+        
+        # 限制颜色数不超过像素数
+        num_colors = max(1, min(num_colors, height * width))
+        
+        pixels = img_array.reshape(-1, 3).astype(np.float32)
+        
+        if colorspace == 'lab':
+            pixels = rgb_to_lab(pixels).astype(np.float32)
+        
+        if num_colors == 1:
+            # 单色时直接取平均
+            center = pixels.mean(axis=0, keepdims=True)
+            labels = np.zeros(pixels.shape[0], dtype=np.int32)
+        else:
+            criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)
+            _, labels, centers = cv2.kmeans(
+                pixels, num_colors, None, criteria, 5,
+                cv2.KMEANS_PP_CENTERS
+            )
+            center = centers
+        
+        # 转回RGB
+        if colorspace == 'lab':
+            center_rgb = lab_to_rgb(center).astype(np.float32)
+        else:
+            center_rgb = center
+        
+        quantized = center_rgb[labels.flatten()].reshape(height, width, 3)
+        quantized = np.clip(quantized, 0, 255).astype(np.uint8)
+        
+        return Image.fromarray(quantized)
+    
+    def _map_with_lab_dither(self, image: Image.Image,
+                              progress_callback=None) -> Tuple[np.ndarray, Dict[str, Dict]]:
         """
         使用Lab空间Floyd-Steinberg抖动映射到MARD拼豆颜色
         
         Args:
             image: PIL图像对象
+            progress_callback: 进度回调函数(value, message)，value范围0~1
         
         Returns:
             (映射后的颜色数组, 颜色统计字典)
@@ -313,6 +460,7 @@ class ImageProcessor:
         lab_palette = self.color_loader.lab_palette
         
         # Floyd-Steinberg抖动
+        report_interval = max(1, height // 20)
         for y in range(height):
             for x in range(width):
                 current_lab = lab_image[y, x]
@@ -349,5 +497,9 @@ class ImageProcessor:
                     lab_image[y + 1, x] += error * 5.0 / 16.0
                     if x + 1 < width:
                         lab_image[y + 1, x + 1] += error * 1.0 / 16.0
+            
+            if progress_callback is not None and (y + 1) % report_interval == 0:
+                progress = 0.1 + 0.6 * (y + 1) / height
+                progress_callback(progress, f"Lab抖动映射中... {y + 1}/{height}")
         
         return mard_array, color_count

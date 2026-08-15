@@ -72,10 +72,13 @@ class TemplateGenerator:
                 downsample_method: str = 'lanczos',
                 colorspace: str = 'rgb',
                 block_scale: int = 1,
-                dither: bool = False) -> Dict:
+                dither: bool = False,
+                quantize: bool = False,
+                quantize_colors: int = 12,
+                progress_callback=None) -> Dict:
         """
         生成完整的拼豆模板
-            
+                
         Args:
             image_path: 输入图像路径（与image参数二选一）
             image: PIL图像对象（与image_path参数二选一，优先使用）
@@ -87,8 +90,11 @@ class TemplateGenerator:
             downsample_method: 下采样方法，可选 'lanczos', 'mean', 'median', 'mode', 'direct'
             colorspace: 颜色映射距离空间，可选 'rgb' 或 'lab'
             block_scale: 块聚合倍数，1表示不启用
-            dither: 是否启用Lab空间Floyd-Steinberg抖动（仅在colorspace='lab'时生效）
-            
+            dither: 是否启用Lab空间Floyd-Steinberg抖动（仅在colorspace='lab'时有效）
+            quantize: 是否先对整图进行K-means色彩量化（动画风格，减少颜色种类）
+            quantize_colors: 量化目标色数（6~32），仅在quantize=True时生效
+            progress_callback: 进度回调函数(value, message)，value范围0~1
+                
         Returns:
             包含生成结果信息的字典
         """
@@ -101,6 +107,8 @@ class TemplateGenerator:
             # 对调色后的图像也应用边缘加强
             if edge_enhance:
                 resized_img = ImageProcessor.apply_edge_enhance(resized_img)
+            if progress_callback is not None:
+                progress_callback(0.05, "图像处理完成")
         else:
             image_name = os.path.splitext(os.path.basename(image_path))[0]
             # 调整图像大小（根据参数决定是否自动裁剪白边）
@@ -109,6 +117,8 @@ class TemplateGenerator:
                 edge_enhance=edge_enhance, downsample_method=downsample_method,
                 colorspace=colorspace, block_scale=block_scale
             )
+            if progress_callback is not None:
+                progress_callback(0.05, "图像处理完成")
         
         sub_dir = f"{image_name}_{timestamp}"
         full_output_dir = os.path.join(output_dir, sub_dir)
@@ -119,15 +129,28 @@ class TemplateGenerator:
         actual_height = resized_img.height
         
         # 映射到拼豆颜色
-        mard_array, color_count = self.image_processor.map_to_mard_colors(resized_img, colorspace=colorspace, dither=dither)
+        mard_array, color_count = self.image_processor.map_to_mard_colors(
+            resized_img, colorspace=colorspace, dither=dither,
+            quantize=quantize, quantize_colors=quantize_colors,
+            progress_callback=progress_callback
+        )
+        
+        if progress_callback is not None:
+            progress_callback(0.75, "保存映射图像...")
         
         # 保存映射后的图像
         mapped_img = Image.fromarray(mard_array)
         mapped_path = os.path.join(full_output_dir, "mapped_template.png")
         mapped_img.save(mapped_path)
         
+        if progress_callback is not None:
+            progress_callback(0.80, "生成可视化模板...")
+        
         # 创建可视化模板
         vis_img = create_visual_template(mard_array, color_count, bead_size, show_labels=True)
+        
+        if progress_callback is not None:
+            progress_callback(0.92, "生成颜色统计表...")
         
         # 创建颜色统计表并拼接到图像底部
         total_beads = actual_width * actual_height
@@ -137,9 +160,15 @@ class TemplateGenerator:
         vis_path = os.path.join(full_output_dir, "visual_template.png")
         final_img.save(vis_path)
         
+        if progress_callback is not None:
+            progress_callback(0.97, "生成颜色报告...")
+        
         # 生成颜色统计报告
         report_path = os.path.join(full_output_dir, "color_report.txt")
         self.generate_report(color_count, report_path, actual_width, actual_height)
+        
+        if progress_callback is not None:
+            progress_callback(1.0, "生成完成")
         
         return {
             'output_dir': full_output_dir,

@@ -52,6 +52,10 @@ def create_visual_template(mard_array: np.ndarray,
             
             vis_array[y_start:y_end, x_start:x_end] = color
     
+    # 添加网格线（每5格加粗）——在转PIL之前用numpy操作，显著提速
+    if show_grid:
+        _draw_grid(vis_array, mard_array, bead_size, coord_margin)
+    
     vis_image = Image.fromarray(vis_array)
     draw = ImageDraw.Draw(vis_image)
     
@@ -61,24 +65,20 @@ def create_visual_template(mard_array: np.ndarray,
     font = load_font(font_size)
     coord_font = load_font(coord_font_size)
     
-    # 添加网格线（每5格加粗）
-    if show_grid:
-        _draw_grid(draw, mard_array, bead_size, coord_margin)
-    
     # 添加坐标标注
     if show_coordinates:
         _draw_coordinates(draw, width, height, bead_size, coord_margin, coord_font)
     
     # 添加色号标注
     if show_labels and bead_size >= 15:
-        _draw_color_labels(draw, mard_array, rgb_to_id, bead_size, coord_margin, font)
+        _draw_color_labels(vis_image, mard_array, rgb_to_id, bead_size, coord_margin, font)
     
     return vis_image
 
 
-def _draw_grid(draw, mard_array: np.ndarray, bead_size: int, coord_margin: int):
+def _draw_grid(vis_array: np.ndarray, mard_array: np.ndarray, bead_size: int, coord_margin: int):
     """
-    绘制网格线
+    在numpy数组上绘制网格线（避免大量PIL draw.line调用）
     
     每5格的分界线会根据相邻拼豆颜色的亮度自动选择黑色或白色，
     确保在浅色和深色区域都能清晰可见。
@@ -89,25 +89,28 @@ def _draw_grid(draw, mard_array: np.ndarray, bead_size: int, coord_margin: int):
     bead_area_right = coord_margin + width * bead_size
     thin_color = (200, 200, 200)
     
-    # 第一轮：绘制所有细垂直线
+    # 第一轮：绘制所有细垂直线（跳过图像右边界）
     for x in range(width + 1):
         if x % 5 != 0:
             x_pos = x * bead_size + coord_margin
-            draw.line([(x_pos, coord_margin), (x_pos, bead_area_bottom)],
-                    fill=thin_color, width=1)
+            if x_pos >= vis_array.shape[1]:
+                continue
+            vis_array[coord_margin:bead_area_bottom, x_pos, :] = thin_color
     
-    # 第二轮：绘制所有细水平线
+    # 第二轮：绘制所有细水平线（跳过图像下边界）
     for y in range(height + 1):
         if y % 5 != 0:
             y_pos = y * bead_size + coord_margin
-            draw.line([(coord_margin, y_pos), (bead_area_right, y_pos)],
-                    fill=thin_color, width=1)
+            if y_pos >= vis_array.shape[0]:
+                continue
+            vis_array[y_pos, coord_margin:bead_area_right, :] = thin_color
     
     # 第三轮：绘制加粗垂直线（每5格一根），按相邻格子颜色自适应
-    for x in range(width + 1):
-        if x % 5 != 0:
-            continue
+    for x in range(0, width + 1, 5):
         x_pos = x * bead_size + coord_margin
+        # 限制粗线范围在有效区域内
+        x_slice_start = max(0, x_pos - 1)
+        x_slice_end = min(vis_array.shape[1], x_pos + 2)
         for y in range(height):
             y_start = y * bead_size + coord_margin
             y_end = (y + 1) * bead_size + coord_margin
@@ -123,14 +126,13 @@ def _draw_grid(draw, mard_array: np.ndarray, bead_size: int, coord_margin: int):
                 ref_color = ((left + right) / 2).astype(np.uint8)
             
             line_color = _get_contrast_color(ref_color)
-            draw.line([(x_pos, y_start), (x_pos, y_end)],
-                    fill=line_color, width=3)
+            vis_array[y_start:y_end, x_slice_start:x_slice_end, :] = line_color
     
     # 第四轮：绘制加粗水平线（每5格一根），按相邻格子颜色自适应
-    for y in range(height + 1):
-        if y % 5 != 0:
-            continue
+    for y in range(0, height + 1, 5):
         y_pos = y * bead_size + coord_margin
+        y_slice_start = max(0, y_pos - 1)
+        y_slice_end = min(vis_array.shape[0], y_pos + 2)
         for x in range(width):
             x_start = x * bead_size + coord_margin
             x_end = (x + 1) * bead_size + coord_margin
@@ -146,8 +148,7 @@ def _draw_grid(draw, mard_array: np.ndarray, bead_size: int, coord_margin: int):
                 ref_color = ((top + bottom) / 2).astype(np.uint8)
             
             line_color = _get_contrast_color(ref_color)
-            draw.line([(x_start, y_pos), (x_end, y_pos)],
-                    fill=line_color, width=3)
+            vis_array[y_slice_start:y_slice_end, x_start:x_end, :] = line_color
 
 
 def _get_contrast_color(color) -> tuple:
@@ -160,7 +161,7 @@ def _get_contrast_color(color) -> tuple:
     Returns:
         亮度高返回黑色，亮度低返回白色
     """
-    brightness = sum(color) / 3
+    brightness = int(np.mean(color))
     if brightness > 128:
         return (0, 0, 0)
     else:
@@ -184,34 +185,54 @@ def _draw_coordinates(draw, width, height, bead_size, coord_margin, coord_font):
                 fill=(0, 0, 0), anchor="mm")
 
 
-def _draw_color_labels(draw, mard_array, rgb_to_id, bead_size, coord_margin, font):
-    """绘制色号标注"""
-    height, width = mard_array.shape[:2]
+def _draw_color_labels(image: Image.Image, mard_array: np.ndarray, 
+                       rgb_to_id: Dict, bead_size: int, coord_margin: int, font):
+    """
+    绘制色号标注
     
+    优化策略：
+    - 每个色号只渲染一次文字位图（带描边）并缓存
+    - 然后在每个出现该颜色的格子中心批量 paste
+    避免对成千上万个格子重复调用 draw.text，显著提速。
+    """
+    height, width = mard_array.shape[:2]
+    stroke_width = max(1, bead_size // 20)
+    
+    # 临时 Draw 用于测量文字包围盒
+    tmp_draw = ImageDraw.Draw(Image.new('RGB', (1, 1)))
+    
+    # 缓存每个色号的文字位图（RGBA透明背景）
+    text_cache = {}
+    for rgb, color_id in rgb_to_id.items():
+        text = str(color_id)
+        bbox = tmp_draw.textbbox((0, 0), text, font=font, stroke_width=stroke_width)
+        txt_w = bbox[2] - bbox[0]
+        txt_h = bbox[3] - bbox[1]
+        
+        brightness = int(np.mean(rgb))
+        if brightness > 128:
+            text_color = (0, 0, 0, 255)
+            outline_color = (255, 255, 255, 255)
+        else:
+            text_color = (255, 255, 255, 255)
+            outline_color = (0, 0, 0, 255)
+        
+        txt_img = Image.new('RGBA', (txt_w, txt_h), (255, 255, 255, 0))
+        txt_draw = ImageDraw.Draw(txt_img)
+        txt_draw.text((-bbox[0], -bbox[1]), text, font=font,
+                     fill=text_color, stroke_width=stroke_width,
+                     stroke_fill=outline_color)
+        text_cache[rgb] = txt_img
+    
+    # 批量 paste 到每个格子中心
     for y in range(height):
         for x in range(width):
-            color = tuple(mard_array[y, x])
-            if color in rgb_to_id:
-                color_id = rgb_to_id[color]
-                
-                text_x = x * bead_size + bead_size // 2 + coord_margin
-                text_y = y * bead_size + bead_size // 2 + coord_margin
-                
-                brightness = sum(color) / 3
-                if brightness > 128:
-                    text_color = (0, 0, 0)
-                    outline_color = (255, 255, 255)
-                else:
-                    text_color = (255, 255, 255)
-                    outline_color = (0, 0, 0)
-                
-                outline_width = max(1, bead_size // 20)
-                for adj_x in range(-outline_width, outline_width + 1):
-                    for adj_y in range(-outline_width, outline_width + 1):
-                        if adj_x != 0 or adj_y != 0:
-                            draw.text((text_x + adj_x, text_y + adj_y), 
-                                    color_id, font=font, 
-                                    fill=outline_color,
-                                    anchor="mm")
-                draw.text((text_x, text_y), color_id, font=font, 
-                        fill=text_color, anchor="mm")
+            rgb = tuple(mard_array[y, x])
+            if rgb not in text_cache:
+                continue
+            txt_img = text_cache[rgb]
+            text_x = x * bead_size + bead_size // 2 + coord_margin
+            text_y = y * bead_size + bead_size // 2 + coord_margin
+            paste_x = text_x - txt_img.width // 2
+            paste_y = text_y - txt_img.height // 2
+            image.paste(txt_img, (paste_x, paste_y), txt_img)

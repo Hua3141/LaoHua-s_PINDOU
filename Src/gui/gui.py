@@ -32,6 +32,13 @@ class PerlerBeadGUI:
         self.generator_helper = GUIGenerator(self)
         self.setup_ui()
         
+        # 启用拖拽选择文件（Windows，纯ctypes实现，无额外二进制依赖）
+        try:
+            import windnd
+            windnd.hook_dropfiles(self.root, func=self._on_drop_files)
+        except ImportError:
+            pass
+        
     def setup_ui(self):
         """设置UI界面"""
         main_frame = ttk.Frame(self.root, padding="10")
@@ -126,9 +133,33 @@ class PerlerBeadGUI:
             frame, 
             text="Lab抖动", 
             variable=self.dither_var,
-            state='disabled'
+            state='disabled',
+            command=self._on_dither_change
         )
         self.dither_check.grid(row=2, column=2, sticky=tk.W, padx=5, pady=5)
+        
+        # 第四行：动画风格（色彩量化）
+        self.quantize_var = tk.BooleanVar(value=False)
+        self.quantize_check = ttk.Checkbutton(
+            frame,
+            text="动画风格（减少色彩）",
+            variable=self.quantize_var,
+            command=self._on_quantize_change
+        )
+        self.quantize_check.grid(row=3, column=0, sticky=tk.W, padx=5, pady=5)
+        
+        ttk.Label(frame, text="最多色彩数量:").grid(row=3, column=1, sticky=tk.W, padx=5, pady=5)
+        self.quantize_colors_var = tk.IntVar(value=12)
+        self.quantize_spinbox = ttk.Spinbox(
+            frame,
+            from_=6,
+            to=32,
+            textvariable=self.quantize_colors_var,
+            width=8
+        )
+        self.quantize_spinbox.grid(row=3, column=2, sticky=tk.W, padx=5, pady=5)
+        ttk.Label(frame, text="(实际颜色数可能更少)", foreground="gray").grid(row=3, column=3, sticky=tk.W, padx=2, pady=5)
+        self.quantize_colors_var.trace_add('write', self._on_quantize_colors_change)
         
     def _create_file_panel(self, parent):
         """创建文件选择面板"""
@@ -216,6 +247,25 @@ class PerlerBeadGUI:
         except Exception as e:
             self.log(f"加载图像失败: {str(e)}")
     
+    def _on_drop_files(self, files):
+        """
+        处理从桌面/其他窗口拖拽到程序窗口的文件
+        
+        支持单个或多个文件，取第一个图像文件作为输入图像
+        
+        Args:
+            files: 拖拽的文件路径列表
+        """
+        image_exts = ('.jpg', '.jpeg', '.png', '.bmp', '.gif')
+        for f in files:
+            if isinstance(f, bytes):
+                f = f.decode('utf-8', errors='ignore')
+            if isinstance(f, str) and os.path.isfile(f) and f.lower().endswith(image_exts):
+                self.set_original_image(f)
+                self.log(f"✓ 拖拽选择文件: {os.path.basename(f)}")
+                return
+        self.log("拖拽的文件不是支持的图像格式")
+    
     def _update_input_preview(self):
         """更新左侧输入图像预览"""
         if not self.current_image_path:
@@ -235,6 +285,11 @@ class PerlerBeadGUI:
             # 根据边缘加强选项应用锐化
             if self.edge_enhance_var.get():
                 preview_image = ImageProcessor.apply_edge_enhance(preview_image)
+            
+            # 如果开启动画风格，实时显示量化效果
+            if self.quantize_var.get():
+                num_colors = self.quantize_colors_var.get()
+                preview_image = ImageProcessor.quantize_image(preview_image, num_colors)
             
             # 显示预览
             self.helper._show_pil_image(preview_image, self.original_canvas)
@@ -291,10 +346,41 @@ class PerlerBeadGUI:
     def _on_colorspace_change(self, *args):
         """颜色空间变化时的回调：控制Lab抖动选项的可用性"""
         if self.colorspace_var.get() == 'lab':
-            self.dither_check.configure(state='normal')
+            if not self.quantize_var.get():
+                self.dither_check.configure(state='normal')
         else:
             self.dither_var.set(False)
             self.dither_check.configure(state='disabled')
+    
+    def _on_dither_change(self):
+        """抖动选项变化时：与动画风格互斥"""
+        if self.dither_var.get():
+            self.quantize_var.set(False)
+            self.quantize_spinbox.configure(state='disabled')
+    
+    def _on_quantize_change(self):
+        """动画风格选项变化时：与抖动互斥，控制目标色数输入框"""
+        quantize = self.quantize_var.get()
+        if quantize:
+            self.dither_var.set(False)
+            self.dither_check.configure(state='disabled')
+            self.quantize_spinbox.configure(state='normal')
+        else:
+            # 恢复抖动可用性（仅在Lab空间）
+            if self.colorspace_var.get() == 'lab':
+                self.dither_check.configure(state='normal')
+            self.quantize_spinbox.configure(state='disabled')
+        
+        self._update_input_preview()
+    
+    def _on_quantize_colors_change(self, *args):
+        """目标色数变化时更新预览"""
+        try:
+            val = self.quantize_colors_var.get()
+            if 6 <= val <= 32:
+                self._update_input_preview()
+        except Exception:
+            pass
     
     def _update_height_from_width(self):
         """根据宽度更新高度（保持宽高比）"""
